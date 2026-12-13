@@ -1,103 +1,41 @@
-# Sure with commodities (precious metals), one stack. Paste into a new Dockge
-# stack and set the two secrets in the stack's .env:
-#   POSTGRES_PASSWORD=<strong password>
-#   SECRET_KEY_BASE=<output of: openssl rand -hex 64>
-# Web UI on http://<server>:3000 (change PORT in .env). The first visit
-# creates your account. Metal prices need no API key.
-# Update: Dockge "Update" pulls the latest :commodities image. Roll back by
-# pinning a :sha-<commit> tag. Based on compose.example.yml from upstream.
-# Optional daily backups (database, files, .env and this file) to ./backups:
-#   docker compose --profile backup up -d backup
-# One now: docker compose run --rm backup create
-
-x-db-env: &db_env
-  POSTGRES_USER: ${POSTGRES_USER:-sure_user}
-  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
-  POSTGRES_DB: ${POSTGRES_DB:-sure_production}
-
+# Sure with commodities (precious metals), one Dockge stack.
+# .env: POSTGRES_PASSWORD=<openssl rand -hex 32>  SECRET_KEY_BASE=<openssl rand -hex 64>
+# Keep a copy of SECRET_KEY_BASE: without it encrypted data can't be read.
+# Web UI on http://<server>:3000 (PORT=... in .env to change); the first visit creates your account.
 x-app: &app
   image: ghcr.io/vhondius/sure:commodities
-  volumes:
-    - ./storage:/rails/storage
-  environment:
-    <<: *db_env
-    SECRET_KEY_BASE: ${SECRET_KEY_BASE:?Set SECRET_KEY_BASE in .env}
+  volumes: [ "./storage:/rails/storage" ]
+  environment: &env
+    POSTGRES_USER: sure
+    POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    POSTGRES_DB: sure
+    SECRET_KEY_BASE: ${SECRET_KEY_BASE:?}
     SELF_HOSTED: "true"
     RAILS_FORCE_SSL: "false"
     RAILS_ASSUME_SSL: "false"
     DB_HOST: db
-    DB_PORT: 5432
     REDIS_URL: redis://redis:6379/1
-    TZ: Europe/Amsterdam
   depends_on:
-    db:
-      condition: service_healthy
-    redis:
-      condition: service_healthy
-  # IPv4-preferring DNS, as upstream: Yahoo Finance can hang on IPv6.
-  dns:
-    - 8.8.8.8
-    - 1.1.1.1
+    db: { condition: service_healthy }
+    redis: { condition: service_started }
   restart: unless-stopped
 
 services:
   web:
     <<: *app
-    container_name: sure
-    ports:
-      - "${PORT:-3000}:3000"
-
+    ports: [ "${PORT:-3000}:3000" ]
   worker:
     <<: *app
-    container_name: sure-worker
     command: bundle exec sidekiq
-
-  backup:
-    profiles:
-      - backup
-    image: ghcr.io/vhondius/sure:commodities
-    container_name: sure-backup
-    # Root so it can write the backup folder; uploaded files keep their owner.
-    user: "0"
-    entrypoint: [ "bin/sure-backup" ]
-    volumes:
-      - ${BACKUP_DIR:-./backups}:/backups
-      - ./storage:/rails/storage
-      - .:/config:ro
-    environment:
-      <<: *db_env
-      POSTGRES_HOST: db
-      BACKUP_SCHEDULE: ${BACKUP_SCHEDULE:-0 2 * * *}
-      BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-7}
-      INSTANCE_ID: ${INSTANCE_ID:-default}
-      TZ: Europe/Amsterdam
-    depends_on:
-      db:
-        condition: service_healthy
-    restart: unless-stopped
-
   db:
-    image: postgres:16
-    container_name: sure-db
-    volumes:
-      - ./postgres:/var/lib/postgresql/data
-    environment:
-      <<: *db_env
+    image: postgres:18
+    volumes: [ "./postgres:/var/lib/postgresql" ]
+    environment: *env
     healthcheck:
-      test: [ "CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB" ]
+      test: pg_isready -U sure -d sure
       interval: 5s
-      timeout: 5s
-      retries: 5
     restart: unless-stopped
-
   redis:
     image: redis:7
-    container_name: sure-redis
-    volumes:
-      - ./redis:/data
-    healthcheck:
-      test: [ "CMD", "redis-cli", "ping" ]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+    volumes: [ "./redis:/data" ]
     restart: unless-stopped
