@@ -78,11 +78,12 @@ module Onchain
       text.start_with?("BC1") && text == text.upcase ? text.downcase : text
     end
 
-    # Decode Base58Check, returning nil when the checksum does not match.
-    def self.base58check_decode(text)
-      number = text.each_char.reduce(0) { |sum, char| sum * 58 + (BASE58.index(char) || raise(ArgumentError, "Invalid Base58")) }
+    # Decode Base58Check, returning nil when the checksum does not match. The
+    # alphabet is a parameter because the XRP Ledger uses its own ordering.
+    def self.base58check_decode(text, alphabet: BASE58)
+      number = text.each_char.reduce(0) { |sum, char| sum * 58 + (alphabet.index(char) || raise(ArgumentError, "Invalid Base58")) }
       hex = number.zero? ? "" : number.to_s(16)
-      bytes = ("\x00" * text[/\A1*/].size + [ hex.rjust(hex.size + hex.size % 2, "0") ].pack("H*")).b
+      bytes = ("\x00" * text[/\A#{Regexp.escape(alphabet[0])}*/].size + [ hex.rjust(hex.size + hex.size % 2, "0") ].pack("H*")).b
       payload = bytes[0...-4]
       payload if bytes.bytesize > 4 && bytes[-4..] == OpenSSL::Digest.digest("SHA256", OpenSSL::Digest.digest("SHA256", payload))[0, 4]
     end

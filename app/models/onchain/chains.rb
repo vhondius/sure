@@ -119,6 +119,8 @@ module Onchain
 
     POLKADOT = "polkadot"
 
+    XRP = "xrp"
+
     BUILTIN = [
       Definition.new(
         key: BITCOIN,
@@ -162,6 +164,13 @@ module Onchain
         native: NativeAsset.new(symbol: "DOT", name: "Polkadot", decimals: 10),
         token_kind: nil,
         adapter_class_name: "Onchain::PolkadotAdapter",
+        adapter_options: {}
+      ),
+      Definition.new(
+        key: XRP,
+        native: NativeAsset.new(symbol: "XRP", name: "XRP", decimals: 6),
+        token_kind: nil,
+        adapter_class_name: "Onchain::XrplAdapter",
         adapter_options: {}
       )
     ].freeze

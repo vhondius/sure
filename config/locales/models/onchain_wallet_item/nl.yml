@@ -18,6 +18,7 @@ nl:
       polkadot: "Polkadot"
       polygon: "Polygon"
       solana: "Solana"
+      xrp: "XRP Ledger"
     institution_name: "Wallets in eigen beheer"
   onchain_wallet_item:
     movement:
