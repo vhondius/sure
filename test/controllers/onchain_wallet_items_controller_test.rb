@@ -117,6 +117,16 @@ class OnchainWalletItemsControllerTest < ActionDispatch::IntegrationTest
     assert_includes Setting.enabled_securities_providers, "twelve_data"
   end
 
+  test "enable_crypto_prices resyncs wallets so values stored as zero are revalued" do
+    Rails.configuration.stubs(:app_mode).returns(ActiveSupport::StringInquirer.new("self_hosted"))
+    Setting.securities_providers = "twelve_data"
+    item = create_onchain_wallet_item(family: @family)
+
+    assert_difference -> { item.syncs.count }, 1 do
+      post enable_crypto_prices_onchain_wallet_items_url
+    end
+  end
+
   test "enable_crypto_prices is refused on a managed instance where the operator decides" do
     Setting.securities_providers = "twelve_data"
 

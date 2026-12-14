@@ -56,6 +56,14 @@ class Onchain::SecurityResolver
       return if price_provider_enabled?
 
       Setting.securities_providers = (Setting.enabled_securities_providers + [ PRICE_PROVIDER ]).uniq.join(",")
+      revalue_wallets_later
+    end
+
+    # Wallets linked while no crypto provider was enabled stored a value of
+    # zero, and only a wallet sync revalues them; without this they stay at zero
+    # until the next scheduled sync.
+    def revalue_wallets_later
+      OnchainWalletItem.syncable.find_each(&:sync_later)
     end
   end
 

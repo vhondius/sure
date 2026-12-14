@@ -153,6 +153,8 @@ class Settings::HostingsController < ApplicationController
         Security.where(price_provider: added_provider, offline: true, offline_reason: "provider_disabled")
                 .in_batches.update_all(offline: false, offline_reason: nil, failed_fetch_count: 0, failed_fetch_at: nil)
       end
+
+      Onchain::SecurityResolver.revalue_wallets_later if added.include?(Onchain::SecurityResolver::PRICE_PROVIDER)
     end
 
     update_encrypted_setting(:tiingo_api_key)
