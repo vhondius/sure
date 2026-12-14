@@ -77,7 +77,7 @@ module ActiveRecordEncryptionConfig
   # older, narrower version back into "not complete" until they re-run the
   # task - otherwise the legacy-plaintext fallback would get disabled for
   # models the install's last backfill never actually covered.
-  CURRENT_BACKFILL_VERSION = 13
+  CURRENT_BACKFILL_VERSION = 14
 
   # Single source of truth for which models/fields security:backfill_encryption
   # covers, keyed by the same symbol the task's `results` hash uses. Model
@@ -117,6 +117,7 @@ module ActiveRecordEncryptionConfig
     brex_items: [ "BrexItem", %i[token raw_payload raw_institution_payload] ],
     coinbase_items: [ "CoinbaseItem", %i[api_key api_secret raw_payload raw_institution_payload] ],
     coinspot_items: [ "CoinspotItem", %i[api_key api_secret raw_payload] ],
+    bitvavo_items: [ "BitvavoItem", %i[api_key api_secret raw_payload] ],
     coinstats_items: [ "CoinstatsItem", %i[api_key raw_payload raw_institution_payload] ],
     ibkr_items: [ "IbkrItem", %i[query_id token raw_payload] ],
     indexa_capital_items: [ "IndexaCapitalItem", %i[password api_token username document raw_payload raw_institution_payload] ],
@@ -143,6 +144,7 @@ module ActiveRecordEncryptionConfig
     snaptrade_accounts: [ "SnaptradeAccount", %i[raw_payload raw_transactions_payload raw_holdings_payload raw_activities_payload raw_balances_payload account_number] ],
     coinbase_accounts: [ "CoinbaseAccount", %i[raw_payload raw_transactions_payload] ],
     coinspot_accounts: [ "CoinspotAccount", %i[raw_payload raw_transactions_payload] ],
+    bitvavo_accounts: [ "BitvavoAccount", %i[raw_payload raw_transactions_payload] ],
     coinstats_accounts: [ "CoinstatsAccount", %i[raw_payload raw_transactions_payload] ],
     mercury_accounts: [ "MercuryAccount", %i[raw_payload raw_transactions_payload] ],
     monobank_accounts: [ "MonobankAccount", %i[raw_payload raw_transactions_payload] ],

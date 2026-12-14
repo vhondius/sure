@@ -130,6 +130,12 @@
       <% end %>
     <% end %>
 
+    <% if @bitvavo_items.any? %>
+      <% @bitvavo_items.sort_by(&:created_at).each do |item| %>
+        <%= render item, visible_accounts: visible_card_accounts(item) %>
+      <% end %>
+    <% end %>
+
     <% if @trading212_items.any? %>
       <% @trading212_items.each do |item| %>
         <%= render item, visible_accounts: visible_card_accounts(item) %>

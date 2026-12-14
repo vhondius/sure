@@ -1,0 +1,118 @@
+---
+nl:
+  bitvavo_items:
+    provider_connection:
+      default_name: "Bitvavo"
+      default_description: "Koppelen aan een Bitvavo-beursaccount"
+      name: "Bitvavo - %{name}"
+      description: "Koppelen aan %{name}"
+    create:
+      default_name: "Bitvavo"
+      success: "Gekoppeld aan Bitvavo. Uw beursaccount wordt gesynchroniseerd."
+    update:
+      success: "Bitvavo-koppeling bijgewerkt."
+    destroy:
+      success: "Bitvavo-koppeling ingepland voor verwijdering."
+      unlink_failed: "Kan Bitvavo-koppeling niet loskoppelen"
+    select_accounts:
+      select_connection: "Kies een Bitvavo-koppeling in de providerinstellingen."
+      no_credentials_configured: "Voeg Bitvavo-API-inloggegevens toe voordat u accounts instelt."
+    link_accounts:
+      select_connection: "Kies een Bitvavo-koppeling voordat u accounts koppelt."
+    select_existing_account:
+      title: "Bitvavo-account koppelen"
+      no_accounts_found: "Geen Bitvavo-accounts gevonden."
+      wait_for_sync: "Wacht tot Bitvavo klaar is met synchroniseren."
+      check_provider_health: "Controleer of uw Bitvavo-API-inloggegevens geldig zijn."
+      link: "Koppelen"
+      cancel: "Annuleren"
+    link_existing_account:
+      success: "Gekoppeld aan Bitvavo-account"
+      select_connection: "Kies een Bitvavo-koppeling voordat u accounts koppelt."
+      errors:
+        only_manual: "Alleen handmatige cryptobeursaccounts zonder bestaande providerkoppeling kunnen aan Bitvavo worden gekoppeld"
+        invalid_bitvavo_account: "Ongeldig Bitvavo-account"
+        bitvavo_account_already_linked: "Dit Bitvavo-account is al gekoppeld"
+    setup_accounts:
+      title: "Bitvavo-account importeren"
+      subtitle: "Selecteer het beursaccount dat u wilt volgen"
+      instructions: "Bitvavo importeert voor deze koppeling één gecombineerd cryptobeursaccount, met saldi, EUR-waarden, overboekingen, stortingen, opnames en ordergeschiedenis."
+      no_accounts: "Alle Bitvavo-accounts zijn geïmporteerd."
+      accounts_count:
+        one: "%{count} account beschikbaar"
+        other: "%{count} accounts beschikbaar"
+      select_all: "Alles selecteren"
+      import_selected: "Selectie importeren"
+      cancel: "Annuleren"
+      creating: "Importeren..."
+    complete_account_setup:
+      success:
+        one: "%{count} account geïmporteerd"
+        other: "%{count} accounts geïmporteerd"
+      none_selected: "Geen accounts geselecteerd"
+      no_accounts: "Geen accounts om te importeren"
+      setup_failed:
+        one: "Importeren van %{count} account mislukt"
+        other: "Importeren van %{count} accounts mislukt"
+    bitvavo_item:
+      provider_name: "Bitvavo"
+      syncing: "Synchroniseren..."
+      reconnect: "Inloggegevens moeten worden bijgewerkt"
+      deletion_in_progress: "Verwijderen..."
+      sync_status:
+        no_accounts: "Geen accounts gevonden"
+        all_synced:
+          one: "%{count} account gesynchroniseerd"
+          other: "%{count} accounts gesynchroniseerd"
+        partial_sync: "%{linked_count} gesynchroniseerd, %{unlinked_count} moeten nog worden ingesteld"
+      status: "Laatst gesynchroniseerd %{timestamp} geleden"
+      status_with_summary: "Laatst gesynchroniseerd %{timestamp} geleden - %{summary}"
+      status_never: "Nooit gesynchroniseerd"
+      delete: "Verwijderen"
+      no_accounts_title: "Geen accounts gevonden"
+      no_accounts_message: "Uw Bitvavo-beursaccount verschijnt hier na het synchroniseren."
+      setup_needed: "Account klaar om te importeren"
+      setup_description: "Importeer deze Bitvavo-koppeling als cryptobeursaccount."
+      setup_action: "Account importeren"
+      import_accounts_menu: "Account importeren"
+      stale_rate_warning: "Het saldo is bij benadering omdat de exacte wisselkoers voor %{date} niet beschikbaar was. Wordt bijgewerkt bij de volgende synchronisatie."
+  bitvavo_item:
+    syncer:
+      checking_credentials: "Inloggegevens controleren..."
+      credentials_invalid: "Ongeldige Bitvavo-API-gegevens. Controleer uw API-sleutel en secret."
+      importing_accounts: "Accounts importeren uit Bitvavo..."
+      checking_configuration: "Accountconfiguratie controleren..."
+      accounts_need_setup:
+        one: "%{count} account moet worden ingesteld"
+        other: "%{count} accounts moeten worden ingesteld"
+      processing_accounts: "Accountgegevens verwerken..."
+      processing_failed:
+        one: "%{count} Bitvavo-account kon niet worden verwerkt"
+        other: "%{count} Bitvavo-accounts konden niet worden verwerkt"
+      calculating_balances: "Saldi berekenen..."
+  settings:
+    providers:
+      taglines:
+        bitvavo: "Synchroniseer Bitvavo-saldi, EUR-waarden, transacties, stortingen, opnames en stakingbeloningen met een alleen-lezen API-sleutel."
+      bitvavo_panel:
+        step1_html: "Open in <a href=\"https://account.bitvavo.com/\" target=\"_blank\" rel=\"noopener noreferrer\" class=\"underline\">je Bitvavo-account</a> Instellingen > API en maak een nieuwe API-sleutel aan."
+        step2: "Geef alleen de rechten Alleen-lezen."
+        step3: "Plak hieronder de API-sleutel en het geheim."
+        read_only_title: "Uitsluitend alleen-lezensynchronisatie van de beurs"
+        read_only_body: "Geef geen rechten om te handelen of op te nemen. Sure leest alleen saldi, prijzen en je transactiegeschiedenis."
+        default_connection_name: "Bitvavo"
+        add_connection: "Bitvavo-koppeling toevoegen"
+        update_connection: "Koppeling bijwerken"
+        connection_name_label: "Naam van koppeling"
+        connection_name_placeholder: "Bitvavo (hoofd)"
+        api_key_label: "API-sleutel"
+        api_key_placeholder: "Plak je Bitvavo-API-sleutel"
+        keep_api_key_placeholder: "Laat leeg om de bestaande API-sleutel te behouden"
+        api_secret_label: "API-geheim"
+        api_secret_placeholder: "Plak je Bitvavo-API-geheim"
+        keep_api_secret_placeholder: "Laat leeg om het bestaande API-geheim te behouden"
+        setup_accounts: "Account instellen"
+        syncing: "Synchroniseren..."
+        sync: "Synchroniseren"
+        disconnect: "Loskoppelen"
+        disconnect_confirm: "Weet je zeker dat je %{name} wilt loskoppelen?"

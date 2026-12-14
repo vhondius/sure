@@ -606,6 +606,10 @@ class Account < ApplicationRecord
       create_from_crypto_exchange_account(coinspot_account, family: coinspot_account.coinspot_item.family)
     end
 
+    def create_from_bitvavo_account(bitvavo_account)
+      create_from_crypto_exchange_account(bitvavo_account, family: bitvavo_account.bitvavo_item.family)
+    end
+
     # Self-custody assets are wallets, not exchanges: no trade entry by hand,
     # and no cash side. The balance is written by the provider sync, which is
     # the only thing that knows what the chain says.
