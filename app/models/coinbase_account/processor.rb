@@ -35,10 +35,8 @@ class CoinbaseAccount::Processor
   #                                                   exactly what this whole map exists to avoid)
   #
   # Deliberately not handled: fiat_deposit/fiat_withdrawal move real cash, not
-  # a crypto asset. CoinbaseAccount models a crypto wallet whose cash_balance
-  # is always zero (see #process_account!), so a fiat movement needs a plain
-  # cash Transaction entry on a different account, not a Trade here; that's
-  # outside what this crypto-focused processor can represent today.
+  # a crypto asset. The fiat wallets' balance is the account's cash balance
+  # (see #fiat_balance), but their movements are not imported.
   ACTIVITY_LABEL_BY_COINBASE_TXN_TYPE = {
     "staking_reward" => "Dividend",
     "interest" => "Interest",
@@ -128,9 +126,15 @@ class CoinbaseAccount::Processor
 
       account.update!(
         balance: native_value,
-        cash_balance: 0, # Crypto accounts have no cash, all value is in holdings
+        cash_balance: fiat_balance,
         currency: native_currency
       )
+    end
+
+    # The value of the fiat wallets: the account's cash.
+    def fiat_balance
+      assets = coinbase_account.raw_payload&.dig("assets") || []
+      assets.select { |asset| asset["fiat"] }.sum { |asset| asset["amount"].to_d }
     end
 
     # Calculates the value of this Coinbase wallet in the user's native currency.
@@ -578,27 +582,12 @@ class CoinbaseAccount::Processor
       Rails.logger.error "CoinbaseAccount::Processor - Failed to process legacy sell: #{e.message}"
     end
 
+    # The same shared CRYPTO:<SYMBOL> security the holdings use.
     def find_or_create_security(transaction_data)
       crypto_code = transaction_data.dig("amount", "currency")
-      return nil unless crypto_code.present?
+      return nil if crypto_code.blank?
 
-      # Use CRYPTO: prefix to distinguish from stock tickers
-      ticker = crypto_code.include?(":") ? crypto_code : "CRYPTO:#{crypto_code}"
-
-      # Try to resolve via Security::Resolver first
-      begin
-        Security::Resolver.new(ticker).resolve
-      rescue => e
-        Rails.logger.debug(
-          "CoinbaseAccount::Processor - Resolver failed for #{ticker}: #{e.message}; creating offline security"
-        )
-        # Fall back to creating an offline security
-        Security.find_or_create_by(ticker: ticker) do |security|
-          security.name = transaction_data.dig("amount", "currency") || crypto_code
-          security.exchange_operating_mic = "XCBS" # Coinbase exchange MIC
-          security.offline = true if security.respond_to?(:offline=)
-        end
-      end
+      Onchain::SecurityResolver.resolve(symbol: crypto_code, canonicalize: false)
     end
 
     # Reports errors to Sentry with context tags.

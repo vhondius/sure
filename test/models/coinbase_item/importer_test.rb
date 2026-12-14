@@ -4,6 +4,7 @@ require "test_helper"
 
 class CoinbaseItem::ImporterTest < ActiveSupport::TestCase
   setup do
+    families(:dylan_family).update!(currency: "EUR")
     @item = CoinbaseItem.create!(
       family: families(:dylan_family),
       name: "Coinbase",
@@ -12,15 +13,51 @@ class CoinbaseItem::ImporterTest < ActiveSupport::TestCase
     )
   end
 
-  test "persists an eighteen-decimal Coinbase asset balance after reload" do
+  test "combines every wallet into one account with an asset per balance" do
     provider = mock("coinbase provider")
-    provider.expects(:get_accounts).returns([ btc_account_payload ])
-    provider.expects(:get_transactions).with("cb_btc_123").returns([])
+    provider.stubs(:get_spot_price).with("BTC-EUR").returns({ "amount" => "50000" })
+    provider.expects(:get_accounts).returns([ btc_account_payload("0.5"), zero_balance_account_payload, eur_wallet_payload ])
+    provider.expects(:get_transactions).with("cb_btc_123").returns([ { "id" => "txn_btc" } ])
+    provider.expects(:get_transactions).with("cb_eth_zero").returns([ { "id" => "txn_eth" } ])
+
+    result = CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
+
+    assert result[:success]
+    assert_equal [ "combined" ], @item.coinbase_accounts.pluck(:account_id)
+    account = @item.coinbase_accounts.first
+    assert_equal "EUR", account.currency
+    assert_equal BigDecimal("25020"), account.current_balance
+    assets = account.raw_payload["assets"].index_by { |asset| asset["symbol"] }
+    assert_equal %w[BTC EUR], assets.keys.sort
+    assert_equal "25000.0", assets["BTC"]["amount"]
+    assert assets["EUR"]["fiat"]
+    # The zero-balance wallet still contributes its history.
+    assert_equal %w[txn_btc txn_eth], account.raw_transactions_payload["transactions"].map { |t| t["id"] }.sort
+  end
+
+  test "keeps an eighteen-decimal balance exactly" do
+    provider = mock("coinbase provider")
+    provider.stubs(:get_spot_price).returns({ "amount" => "50000" })
+    provider.expects(:get_accounts).returns([ btc_account_payload("0.000000000000000148") ])
+    provider.expects(:get_transactions).returns([])
 
     CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
 
-    coinbase_account = @item.coinbase_accounts.find_by!(account_id: "cb_btc_123")
-    assert_equal BigDecimal("0.000000000000000148"), coinbase_account.current_balance
+    asset = @item.coinbase_accounts.first.raw_payload["assets"].first
+    assert_equal BigDecimal("0.000000000000000148"), asset["balance"].to_d
+  end
+
+  test "leaves a wallet without a price out of the value instead of guessing" do
+    provider = mock("coinbase provider")
+    provider.stubs(:get_spot_price).returns(nil)
+    provider.expects(:get_accounts).returns([ btc_account_payload("0.5") ])
+    provider.expects(:get_transactions).returns([])
+
+    CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
+
+    account = @item.coinbase_accounts.first
+    assert_nil account.raw_payload["assets"].first["amount"]
+    assert_equal 0, account.current_balance
   end
 
   test "fails the import and records it when the wallet list comes back incomplete" do
@@ -37,127 +74,54 @@ class CoinbaseItem::ImporterTest < ActiveSupport::TestCase
     assert_empty @item.coinbase_accounts
   end
 
-  test "still saves the fetched balance when the transactions fetch is rate limited" do
+  test "still saves balances when a transactions fetch is rate limited" do
     provider = mock("coinbase provider")
-    provider.expects(:get_accounts).returns([ btc_account_payload ])
-    # RateLimitError is a sibling of ApiError, not a subclass, so it has to be
-    # rescued explicitly in fetch_and_store_transactions or it propagates past
-    # coinbase_account.save!, silently skipping this account's balance update
-    # for the whole sync even though the balance above was fetched correctly.
-    provider.expects(:get_transactions)
-      .with("cb_btc_123")
-      .raises(Provider::Coinbase::RateLimitError, "Rate limit exceeded")
+    provider.stubs(:get_spot_price).returns({ "amount" => "50000" })
+    provider.expects(:get_accounts).returns([ btc_account_payload("0.5") ])
+    provider.expects(:get_transactions).raises(Provider::Coinbase::RateLimitError, "Rate limit exceeded")
 
     result = CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
+
     assert result[:success]
-
-    coinbase_account = @item.coinbase_accounts.find_by!(account_id: "cb_btc_123")
-    assert_equal BigDecimal("0.000000000000000148"), coinbase_account.current_balance
+    account = @item.coinbase_accounts.first
+    assert_equal BigDecimal("25000"), account.current_balance
+    assert account.raw_transactions_payload["truncated"]
   end
 
-  test "fetches transaction history even for a zero-balance, non-USD wallet" do
-    provider = mock("coinbase provider")
-    provider.expects(:get_accounts).returns([ zero_balance_account_payload ])
-    # A wallet that was fully sold or transferred out reports a zero balance
-    # but still needs its history fetched to reconstruct realized gains --
-    # a zero balance here says nothing about whether that history exists.
-    provider.expects(:get_transactions)
-      .with("cb_eth_zero")
-      .returns([ { "id" => "txn_1" } ])
-
-    CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
-
-    coinbase_account = @item.coinbase_accounts.find_by!(account_id: "cb_eth_zero")
-    assert_equal [ { "id" => "txn_1" } ], coinbase_account.raw_transactions_payload["transactions"]
-  end
-
-  test "stores a rate-limited partial fetch when there is no previous history to merge with" do
-    provider = mock("coinbase provider")
-    provider.expects(:get_accounts).returns([ btc_account_payload ])
-    partial = [ { "id" => "txn_a" }, { "id" => "txn_b" } ]
-    provider.expects(:get_transactions)
-      .with("cb_btc_123")
-      .raises(Provider::Coinbase::PartialResultError.new("Rate limit exceeded", partial))
-
-    CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
-
-    coinbase_account = @item.coinbase_accounts.find_by!(account_id: "cb_btc_123")
-    assert_equal partial, coinbase_account.raw_transactions_payload["transactions"]
-    assert coinbase_account.raw_transactions_payload["truncated"]
-  end
-
-  test "keeps previously-stored transactions a smaller rate-limited fetch didn't reach" do
+  test "merges a rate-limited partial fetch into the stored history by id" do
     @item.coinbase_accounts.create!(
-      account_id: "cb_btc_123",
-      name: "BTC Wallet",
-      currency: "BTC",
-      current_balance: BigDecimal("0.000000000000000148"),
-      raw_transactions_payload: { "transactions" => [ { "id" => "txn_a" }, { "id" => "txn_b" }, { "id" => "txn_c" } ] }
+      account_id: "combined", name: "Coinbase", currency: "EUR", current_balance: 0,
+      raw_transactions_payload: { "transactions" => [ { "id" => "txn_a" }, { "id" => "txn_b" } ] }
     )
-
     provider = mock("coinbase provider")
+    provider.stubs(:get_spot_price).returns({ "amount" => "50000" })
     provider.expects(:get_accounts).returns([ btc_account_payload ])
     provider.expects(:get_transactions)
-      .with("cb_btc_123")
-      .raises(Provider::Coinbase::PartialResultError.new("Rate limit exceeded", [ { "id" => "txn_a" } ]))
-
-    CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
-
-    coinbase_account = @item.coinbase_accounts.find_by!(account_id: "cb_btc_123")
-    assert_equal 3, coinbase_account.raw_transactions_payload["transactions"].size
-  end
-
-  test "merges new transactions from a rate-limited partial fetch instead of losing them to a size comparison" do
-    @item.coinbase_accounts.create!(
-      account_id: "cb_btc_123",
-      name: "BTC Wallet",
-      currency: "BTC",
-      current_balance: BigDecimal("0.000000000000000148"),
-      raw_transactions_payload: { "transactions" => [ { "id" => "txn_a" }, { "id" => "txn_b" }, { "id" => "txn_c" } ] }
-    )
-
-    provider = mock("coinbase provider")
-    provider.expects(:get_accounts).returns([ btc_account_payload ])
-    # Transactions are newest-first, so a partial fetch that only got through
-    # the first page can be *smaller* than the stored history while still
-    # containing a genuinely new transaction the stored history doesn't have.
-    # Comparing sizes to decide whether to keep it would lose txn_new here.
-    provider.expects(:get_transactions)
-      .with("cb_btc_123")
       .raises(Provider::Coinbase::PartialResultError.new("Rate limit exceeded", [ { "id" => "txn_new" } ]))
 
     CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
 
-    coinbase_account = @item.coinbase_accounts.find_by!(account_id: "cb_btc_123")
-    ids = coinbase_account.raw_transactions_payload["transactions"].map { |t| t["id"] }
-    assert_equal %w[txn_a txn_b txn_c txn_new].sort, ids.sort
+    stored = @item.coinbase_accounts.first.raw_transactions_payload
+    assert_equal %w[txn_a txn_b txn_new], stored["transactions"].map { |t| t["id"] }.sort
+    assert stored["truncated"]
   end
 
-  test "includes the linked account_provider in a transactions-fetch DebugLogEntry" do
-    coinbase_account = @item.coinbase_accounts.create!(
-      account_id: "cb_btc_123",
-      name: "BTC Wallet",
-      currency: "BTC",
-      current_balance: 0
+  test "replaces per-wallet accounts and unlinks their Sure accounts" do
+    old = @item.coinbase_accounts.create!(account_id: "cb_btc_123", name: "BTC Wallet", currency: "BTC", current_balance: 1)
+    sure_account = @item.family.accounts.create!(
+      name: "Coinbase BTC", balance: 0, currency: "EUR", accountable: Crypto.create!(subtype: "exchange")
     )
-    account = @item.family.accounts.create!(
-      name: "Coinbase BTC",
-      balance: 0,
-      currency: "USD",
-      accountable: Crypto.create!(subtype: "exchange")
-    )
-    account_provider = AccountProvider.create!(account: account, provider: coinbase_account)
+    AccountProvider.create!(account: sure_account, provider: old)
 
     provider = mock("coinbase provider")
+    provider.stubs(:get_spot_price).returns({ "amount" => "50000" })
     provider.expects(:get_accounts).returns([ btc_account_payload ])
-    provider.expects(:get_transactions)
-      .with("cb_btc_123")
-      .raises(Provider::Coinbase::RateLimitError, "Rate limit exceeded")
+    provider.expects(:get_transactions).returns([])
 
     CoinbaseItem::Importer.new(@item, coinbase_provider: provider).import
 
-    entry = DebugLogEntry.last
-    assert_equal account_provider, entry.account_provider
+    assert_equal [ "combined" ], @item.coinbase_accounts.pluck(:account_id)
+    assert sure_account.reload.account_providers.empty?
   end
 
   test "quantity columns preserve sixteen integer and eighteen fractional digits" do
@@ -168,13 +132,13 @@ class CoinbaseItem::ImporterTest < ActiveSupport::TestCase
 
   private
 
-    def btc_account_payload
+    def btc_account_payload(amount = "0.000000000000000148")
       {
         "id" => "cb_btc_123",
         "name" => "BTC Wallet",
         "type" => "wallet",
         "status" => "active",
-        "balance" => { "amount" => "0.000000000000000148", "currency" => "BTC" },
+        "balance" => { "amount" => amount, "currency" => "BTC" },
         "currency" => { "code" => "BTC", "name" => "Bitcoin", "type" => "crypto" }
       }
     end
@@ -187,6 +151,17 @@ class CoinbaseItem::ImporterTest < ActiveSupport::TestCase
         "status" => "active",
         "balance" => { "amount" => "0", "currency" => "ETH" },
         "currency" => { "code" => "ETH", "name" => "Ethereum", "type" => "crypto" }
+      }
+    end
+
+    def eur_wallet_payload
+      {
+        "id" => "cb_eur",
+        "name" => "EUR Wallet",
+        "type" => "fiat",
+        "status" => "active",
+        "balance" => { "amount" => "20", "currency" => "EUR" },
+        "currency" => { "code" => "EUR", "name" => "Euro", "type" => "fiat" }
       }
     end
 

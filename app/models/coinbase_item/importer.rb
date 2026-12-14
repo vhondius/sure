@@ -1,6 +1,8 @@
 # Imports wallet/account data from Coinbase API.
 # Fetches accounts, balances, and transaction history.
 class CoinbaseItem::Importer
+  COMBINED_ACCOUNT_ID = "combined"
+
   attr_reader :coinbase_item, :coinbase_provider
 
   # @param coinbase_item [CoinbaseItem] Item containing accounts to import
@@ -10,41 +12,25 @@ class CoinbaseItem::Importer
     @coinbase_provider = coinbase_provider
   end
 
-  # Imports accounts and transaction data from Coinbase.
-  # Creates or updates coinbase_accounts for each Coinbase wallet.
-  # @return [Hash] Result with :success, :accounts_imported
+  # Imports every Coinbase wallet into the connection's single combined
+  # CoinbaseAccount: one holding per crypto wallet, fiat wallets as cash, and
+  # the transaction history of all crypto wallets together.
+  # @return [Hash] Result with :success, :wallets_imported
   def import
     Rails.logger.info "CoinbaseItem::Importer - Starting import for item #{coinbase_item.id}"
 
-    # Fetch all accounts (wallets) from Coinbase
-    accounts_data = fetch_accounts
+    wallets = Array(fetch_accounts)
+    coinbase_item.upsert_coinbase_snapshot!(wallets)
+    @native_currency = wallets.filter_map { |wallet| wallet.dig("native_balance", "currency") }.first ||
+                       coinbase_item.family.currency
 
-    if accounts_data.blank?
-      Rails.logger.info "CoinbaseItem::Importer - No accounts found for item #{coinbase_item.id}"
-      return { success: true, accounts_imported: 0 }
-    end
+    coinbase_account = coinbase_item.coinbase_accounts.find_or_initialize_by(account_id: COMBINED_ACCOUNT_ID)
+    assets = wallets.filter_map { |wallet| parse_asset(wallet) }
+    fetched, truncated = fetch_all_transactions(coinbase_account, wallets)
+    upsert_combined_account(coinbase_account, wallets, assets, fetched, truncated)
+    remove_per_wallet_accounts
 
-    # Store raw payload for debugging
-    coinbase_item.upsert_coinbase_snapshot!(accounts_data)
-
-    accounts_imported = 0
-    accounts_failed = 0
-
-    accounts_data.each do |account_data|
-      import_account(account_data)
-      accounts_imported += 1
-    rescue => e
-      accounts_failed += 1
-      Rails.logger.error "CoinbaseItem::Importer - Failed to import account: #{e.message}"
-    end
-
-    Rails.logger.info "CoinbaseItem::Importer - Imported #{accounts_imported} accounts (#{accounts_failed} failed)"
-
-    {
-      success: accounts_failed == 0,
-      accounts_imported: accounts_imported,
-      accounts_failed: accounts_failed
-    }
+    { success: true, wallets_imported: wallets.size }
   end
 
   private
@@ -66,87 +52,101 @@ class CoinbaseItem::Importer
       raise
     end
 
-    def import_account(account_data)
-      balance = account_data.dig("balance", "amount").to_d
+    # Coinbase's own native currency when it reports one, else the family's.
+    attr_reader :native_currency
 
-      # Find or create the coinbase_account record
-      coinbase_account = coinbase_item.coinbase_accounts.find_or_initialize_by(
-        account_id: account_data["id"]
-      )
+    # { symbol, name, balance, fiat, amount, price } for one wallet with a
+    # balance. amount and price are in the native currency, nil when no price
+    # is known (that wallet is then left out of the value, not guessed).
+    def parse_asset(wallet)
+      symbol = (wallet.dig("balance", "currency") || wallet.dig("currency", "code")).to_s.upcase
+      balance = wallet.dig("balance", "amount").to_d
+      return if symbol.blank? || balance.zero?
 
-      # Determine the currency (crypto symbol)
-      currency_code = account_data.dig("balance", "currency") || account_data.dig("currency", "code")
+      fiat = wallet.dig("currency", "type") == "fiat"
+      amount = wallet.dig("native_balance", "amount")&.to_d
+      amount ||= balance if symbol == native_currency
+      if amount.nil?
+        price = coinbase_provider.get_spot_price("#{symbol}-#{native_currency}")&.dig("amount")&.to_d
+        amount = (balance * price).round(2) if price&.positive?
+      end
 
-      # Update account details
+      {
+        "symbol" => symbol,
+        "name" => wallet.dig("currency", "name"),
+        "balance" => balance.to_s("F"),
+        "fiat" => fiat,
+        "amount" => amount&.to_s("F"),
+        "price" => amount && (amount / balance).round(8).to_s("F")
+      }
+    end
+
+    # Every crypto wallet's history, merged into the stored history by id so
+    # a wallet whose fetch failed or was cut short keeps what was stored.
+    # Fiat wallets are skipped: their cash movements are not trades.
+    def fetch_all_transactions(coinbase_account, wallets)
+      by_id = (coinbase_account.raw_transactions_payload&.dig("transactions") || []).index_by { |txn| txn["id"] }
+      truncated = false
+
+      wallets.each do |wallet|
+        next if wallet.dig("currency", "type") == "fiat"
+
+        begin
+          coinbase_provider.get_transactions(wallet["id"]).each { |txn| by_id[txn["id"]] = txn }
+        rescue Provider::Coinbase::PartialResultError => e
+          e.partial_results.each { |txn| by_id[txn["id"]] = txn }
+          truncated = true
+          record_transactions_incident(coinbase_account, e, wallet["id"], partial: true)
+        rescue Provider::Coinbase::ApiError, Provider::Coinbase::RateLimitError => e
+          # RateLimitError is a sibling of ApiError, not a subclass.
+          truncated = true
+          record_transactions_incident(coinbase_account, e, wallet["id"])
+        end
+      end
+
+      [ by_id.values, truncated ]
+    end
+
+    def upsert_combined_account(coinbase_account, wallets, assets, transactions, truncated)
+      currency = native_currency
+      total = assets.sum(0.to_d) { |asset| asset["amount"].to_d }.round(2)
+
       coinbase_account.assign_attributes(
-        name: account_data["name"] || currency_code,
-        currency: currency_code,
-        current_balance: balance,
-        account_type: account_data["type"], # "wallet", "vault", etc.
-        account_status: account_data.dig("status") || "active",
+        name: coinbase_item.name.presence || "Coinbase",
+        currency: currency,
+        current_balance: total,
+        account_type: COMBINED_ACCOUNT_ID,
+        account_status: "active",
         provider: "coinbase",
-        raw_payload: account_data,
+        raw_payload: {
+          "wallets" => wallets,
+          "assets" => assets,
+          "native_balance" => { "amount" => total.to_s("F"), "currency" => currency },
+          "fetched_at" => Time.current.iso8601
+        },
+        raw_transactions_payload: {
+          "transactions" => transactions,
+          "fetched_at" => Time.current.iso8601,
+          "truncated" => truncated
+        },
         institution_metadata: {
           "name" => "Coinbase",
           "domain" => "coinbase.com",
-          "crypto_name" => account_data.dig("currency", "name"),
-          "crypto_code" => currency_code,
-          "crypto_type" => account_data.dig("currency", "type") # "crypto" or "fiat"
+          "assets" => assets.map { |asset| asset["symbol"] }
         }
       )
-
-      # Fetch transactions for every account, regardless of current balance:
-      # a wallet that was fully sold or transferred out still needs its
-      # history imported to reconstruct realized gains, and a balance of
-      # zero here says nothing about whether that history exists.
-      fetch_and_store_transactions(coinbase_account, account_data["id"])
-
       coinbase_account.save!
-    end
-
-    def fetch_and_store_transactions(coinbase_account, account_id)
-      # Fetch transactions for this account (includes buys, sells, sends, receives)
-      # This endpoint returns better data than separate buys/sells endpoints
-      transactions = coinbase_provider.get_transactions(account_id)
-      store_transactions(coinbase_account, transactions)
-    rescue Provider::Coinbase::PartialResultError => e
-      # A rate limit hit a later page after earlier ones already succeeded;
-      # Provider::Coinbase#paginated_get hands back those earlier pages
-      # instead of discarding them. Transactions are newest-first, so a
-      # *shorter* partial fetch can still contain genuinely new transactions
-      # the last stored history doesn't have -- comparing sizes to decide
-      # whether to keep it would silently drop those. Merge by id instead:
-      # every stored transaction is kept, every new one is added, and an id
-      # present in both takes the freshly-fetched version.
-      merged = merge_transactions(coinbase_account, e.partial_results)
-      store_transactions(coinbase_account, merged, truncated: true)
-      record_transactions_incident(coinbase_account, e, account_id, partial: true)
-    rescue Provider::Coinbase::ApiError, Provider::Coinbase::RateLimitError => e
-      # RateLimitError is a sibling of ApiError (both < Provider::Coinbase::Error),
-      # not a subclass, so it has to be listed explicitly here. Without it, a
-      # 429 on this call propagates past coinbase_account.save! below, so this
-      # account's balance update -- already fetched correctly above -- gets
-      # silently skipped for the whole sync along with the transaction fetch.
-      record_transactions_incident(coinbase_account, e, account_id)
-    end
-
-    def merge_transactions(coinbase_account, incoming)
-      stored = coinbase_account.raw_transactions_payload&.dig("transactions") || []
-      by_id = stored.index_by { |txn| txn["id"] }
-      incoming.each { |txn| by_id[txn["id"]] = txn }
-      by_id.values
-    end
-
-    def store_transactions(coinbase_account, transactions, truncated: false)
-      coinbase_account.raw_transactions_payload = {
-        "transactions" => transactions,
-        "fetched_at" => Time.current.iso8601,
-        "truncated" => truncated
-      }
 
       Rails.logger.info(
-        "CoinbaseItem::Importer - Fetched #{transactions.count} transactions for #{coinbase_account.name}#{" (truncated by a rate limit)" if truncated}"
+        "CoinbaseItem::Importer - #{assets.size} assets, #{transactions.size} transactions#{" (truncated)" if truncated}"
       )
+    end
+
+    # Connections made before wallets were combined have one CoinbaseAccount
+    # per wallet. Dropping them unlinks those Sure accounts, which keep their
+    # history as manual accounts; the combined account replaces them.
+    def remove_per_wallet_accounts
+      coinbase_item.coinbase_accounts.where.not(account_id: COMBINED_ACCOUNT_ID).find_each(&:destroy!)
     end
 
     def record_transactions_incident(coinbase_account, error, account_id, partial: false)

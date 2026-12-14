@@ -51,56 +51,54 @@ class CoinbaseAccount::ProcessorTest < ActiveSupport::TestCase
     assert_equal "USD", @account.currency
   end
 
-  test "uses the exact Coinbase quantity for a spot-priced holding and account balance" do
-    @coinbase_account.update!(current_balance: BigDecimal("0.00014884"), raw_payload: {})
-    provider = mock("coinbase provider")
-    provider.stubs(:get_spot_price).with("BTC-USD").returns({ "amount" => "66580" })
-    CoinbaseItem.any_instance.stubs(:coinbase_provider).returns(provider)
-    CoinbaseAccount::HoldingsProcessor.any_instance.stubs(:resolve_security).returns(@security)
+  test "imports one holding per crypto wallet and fiat wallets as cash" do
+    @coinbase_account.update!(raw_payload: combined_payload(
+      { "symbol" => "BTC", "name" => "Bitcoin", "balance" => "0.00014884", "fiat" => false, "amount" => "9.91", "price" => "66580" },
+      { "symbol" => "ETH", "name" => "Ethereum", "balance" => "0.5", "fiat" => false, "amount" => "1500", "price" => "3000" },
+      { "symbol" => "USD", "name" => "US Dollar", "balance" => "20", "fiat" => true, "amount" => "20", "price" => "1" }
+    ))
 
-    assert_difference -> { @account.holdings.count }, 1 do
+    assert_difference -> { @account.holdings.count }, 2 do
       CoinbaseAccount::Processor.new(@coinbase_account).process
     end
 
-    holding = @account.holdings.find_by!(security: @security, date: Date.current)
-    assert_equal BigDecimal("0.00014884"), holding.qty
-    assert_equal BigDecimal("9.91"), holding.amount
-    assert_equal BigDecimal("9.91"), @account.reload.balance
+    btc = @account.holdings.find_by!(security: @security, date: Date.current)
+    assert_equal BigDecimal("0.00014884"), btc.qty
+    assert_equal BigDecimal("9.91"), btc.amount
+    assert_equal %w[CRYPTO:BTC CRYPTO:ETH], @account.holdings.map { |h| h.security.ticker }.sort
+
+    @account.reload
+    assert_equal BigDecimal("1529.91"), @account.balance
+    assert_equal BigDecimal("20"), @account.cash_balance
 
     assert_no_difference -> { @account.holdings.count } do
       CoinbaseAccount::Processor.new(@coinbase_account).process
     end
-    assert_equal BigDecimal("0.00014884"), holding.reload.qty
-  end
-
-  test "keeps the exact Coinbase quantity when native balance is available" do
-    @coinbase_account.update!(
-      current_balance: BigDecimal("0.00014884"),
-      raw_payload: { "native_balance" => { "amount" => "9.91", "currency" => "EUR" } }
-    )
-    CoinbaseAccount::HoldingsProcessor.any_instance.stubs(:resolve_security).returns(@security)
-
-    CoinbaseAccount::Processor.new(@coinbase_account).process
-
-    holding = @account.holdings.find_by!(security: @security, date: Date.current)
-    assert_equal BigDecimal("0.00014884"), holding.qty
-    assert_equal BigDecimal("9.91"), holding.amount
-    assert_equal BigDecimal("9.91"), @account.reload.balance
-    assert_equal "EUR", @account.currency
   end
 
   test "keeps eighteen-decimal Coinbase quantities" do
-    quantity = BigDecimal("0.000000000000000148")
-    @coinbase_account.update!(current_balance: quantity, raw_payload: {})
-    provider = mock("coinbase provider")
-    provider.stubs(:get_spot_price).with("BTC-USD").returns({ "amount" => "66580" })
-    CoinbaseItem.any_instance.stubs(:coinbase_provider).returns(provider)
-    CoinbaseAccount::HoldingsProcessor.any_instance.stubs(:resolve_security).returns(@security)
+    @coinbase_account.update!(raw_payload: combined_payload(
+      { "symbol" => "BTC", "balance" => "0.000000000000000148", "fiat" => false, "amount" => "0", "price" => "66580" }
+    ))
 
     CoinbaseAccount::Processor.new(@coinbase_account).process
 
     holding = @account.holdings.find_by!(security: @security, date: Date.current)
-    assert_equal quantity, holding.qty
+    assert_equal BigDecimal("0.000000000000000148"), holding.qty
+  end
+
+  test "zeroes a holding whose wallet is no longer in the snapshot" do
+    @coinbase_account.update!(raw_payload: combined_payload(
+      { "symbol" => "BTC", "balance" => "0.5", "fiat" => false, "amount" => "25000", "price" => "50000" }
+    ))
+    CoinbaseAccount::Processor.new(@coinbase_account).process
+
+    travel 1.day do
+      @coinbase_account.update!(raw_payload: combined_payload)
+      CoinbaseAccount::Processor.new(@coinbase_account).process
+
+      assert_equal 0, @account.holdings.find_by!(security: @security, date: Date.current).qty
+    end
   end
 
   test "imports a staking reward with its native value as income, not zero" do
@@ -278,6 +276,11 @@ class CoinbaseAccount::ProcessorTest < ActiveSupport::TestCase
   end
 
   private
+
+    def combined_payload(*assets)
+      total = assets.sum(0.to_d) { |asset| asset["amount"].to_d }
+      { "assets" => assets, "native_balance" => { "amount" => total.to_s("F"), "currency" => "USD" } }
+    end
 
     def coinbase_txn(id:, type:, btc_amount:, native_amount:, created_at: "2026-01-01T00:00:00Z", status: "completed")
       {
