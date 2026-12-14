@@ -59,6 +59,14 @@ class Provider::CosmosRest
     Array(body["total"])
   end
 
+  # @return [String] the chain id the node serves, e.g. "cosmoshub-4"
+  def network
+    network = get_json("/cosmos/base/tendermint/v1beta1/node_info").dig("default_node_info", "network")
+    raise ApiError, "Cosmos REST returned no node info" if network.blank?
+
+    network
+  end
+
   private
     # Reads every page: a partial list would pass for a whole, lower balance.
     def all_pages(path, key)

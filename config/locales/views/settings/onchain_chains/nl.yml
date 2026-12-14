@@ -1,0 +1,29 @@
+---
+nl:
+  settings:
+    hostings:
+      custom_onchain_chains:
+        title: Extra blockchains
+        description: Volg wallets op netwerken die Sure niet standaard kent. Elk EVM-netwerk met een Blockscout-explorer en elke Cosmos SDK-chain met een openbare REST-node werkt zonder codewijziging. Het adres wordt getest voordat het netwerk wordt opgeslagen.
+        families:
+          evm: EVM (Blockscout)
+          cosmos: Cosmos SDK (REST)
+        family_label: Type
+        key_label: Sleutel
+        symbol_label: Muntsymbool
+        name_label: Muntnaam
+        explorer_url_label: Blockscout-URL
+        explorer_url_help: Alleen EVM. De basis-URL van de explorer, zonder /api. Veel netwerken hebben er een op <netwerk>.blockscout.com.
+        rest_url_label: REST-node-URL
+        prefix_label: Adresprefix
+        denom_label: Basisdenom
+        decimals_label: Decimalen
+        cosmos_help: Alleen Cosmos. Decimalen is de exponent van de basisdenom, bij de meeste chains 6.
+        add: Netwerk toevoegen
+        remove: Netwerk verwijderen
+    onchain_chains:
+      create:
+        success: Netwerk %{key} toegevoegd. Je kunt er nu wallets op koppelen.
+      destroy:
+        success: Netwerk %{key} verwijderd.
+        in_use: Netwerk %{key} wordt nog gebruikt door een gevolgde wallet. Ontkoppel die wallets eerst.

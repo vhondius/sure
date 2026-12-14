@@ -1,0 +1,39 @@
+<% chains = Onchain::CustomChains.all %>
+<div class="space-y-4">
+  <div>
+    <h2 class="font-medium mb-1"><%= t(".title") %></h2>
+    <p class="text-secondary text-sm"><%= t(".description") %></p>
+  </div>
+
+  <% if chains.any? %>
+    <ul class="space-y-2">
+      <% chains.each do |chain| %>
+        <li class="flex items-center justify-between gap-4 text-sm">
+          <span class="text-primary">
+            <%= chain[:key] %> · <%= chain[:symbol] %> · <%= t(".families.#{chain[:family]}") %>
+            <span class="text-secondary"><%= chain[:explorer_url] || chain[:rest_url] %></span>
+          </span>
+          <%= render DS::Button.new(variant: :icon, icon: "trash-2", href: settings_onchain_chain_path(chain[:key]), method: :delete,
+                                    confirm: CustomConfirm.for_resource_deletion(chain[:key]), title: t(".remove")) %>
+        </li>
+      <% end %>
+    </ul>
+  <% end %>
+
+  <%= styled_form_with scope: :onchain_chain, url: settings_onchain_chains_path, class: "space-y-3" do |form| %>
+    <%= form.select :family, [ [ t(".families.evm"), "evm" ], [ t(".families.cosmos"), "cosmos" ] ], { label: t(".family_label") } %>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <%= form.text_field :key, label: t(".key_label"), placeholder: "zksync", required: true %>
+      <%= form.text_field :symbol, label: t(".symbol_label"), placeholder: "ETH", required: true %>
+      <%= form.text_field :name, label: t(".name_label"), placeholder: "Ethereum" %>
+    </div>
+    <%= form.url_field :explorer_url, label: t(".explorer_url_label"), placeholder: "https://zksync.blockscout.com", help_text: t(".explorer_url_help") %>
+    <div class="grid grid-cols-1 md:grid-cols-4 gap-3">
+      <%= form.url_field :rest_url, label: t(".rest_url_label"), placeholder: "https://akash-rest.publicnode.com", container_class: "md:col-span-2" %>
+      <%= form.text_field :prefix, label: t(".prefix_label"), placeholder: "akash" %>
+      <%= form.text_field :denom, label: t(".denom_label"), placeholder: "uakt" %>
+    </div>
+    <%= form.number_field :decimals, label: t(".decimals_label"), placeholder: "6", min: 0, max: 18, help_text: t(".cosmos_help") %>
+    <%= form.submit t(".add") %>
+  <% end %>
+</div>

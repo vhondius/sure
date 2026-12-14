@@ -141,6 +141,9 @@ class Setting < RailsSettings::Base
   field :chimnie_api_key, type: :string, default: ENV["CHIMNIE_API_KEY"]
   field :terrascoutx_api_key, type: :string, default: ENV["TERRASCOUTX_API_KEY"]
 
+  # Operator-added on-chain networks, managed through Onchain::CustomChains.
+  field :custom_onchain_chains, type: :string, default: "[]"
+
   # Browser push (VAPID). WebPush::Client prefers the environment variables and
   # falls back to these, so self-hosters can configure push without a console.
   field :web_push_vapid_public_key, type: :string, default: ENV["WEB_PUSH_VAPID_PUBLIC_KEY"]

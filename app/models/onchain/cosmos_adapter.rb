@@ -10,7 +10,7 @@ class Onchain::CosmosAdapter
   # Bech32 data characters exclude 1, b, i and o.
   BECH32_DATA = "[ac-hj-np-z02-9]"
 
-  def initialize(chain:, prefix:, denom:, decimals:, rest_url:, rest_url_env:, credentials: {})
+  def initialize(chain:, prefix:, denom:, decimals:, rest_url:, rest_url_env: nil, credentials: {})
     @chain = chain
     @denom = denom
     @base_units_per_coin = 10.to_d**decimals
@@ -61,7 +61,7 @@ class Onchain::CosmosAdapter
     end
 
     def provider
-      @provider ||= Provider::CosmosRest.new(base_url: ENV[rest_url_env].presence || rest_url)
+      @provider ||= Provider::CosmosRest.new(base_url: (rest_url_env && ENV[rest_url_env]).presence || rest_url)
     end
 
     def balance_of(address)

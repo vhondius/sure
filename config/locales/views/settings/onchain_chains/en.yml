@@ -1,0 +1,29 @@
+---
+en:
+  settings:
+    hostings:
+      custom_onchain_chains:
+        title: Extra blockchains
+        description: Track wallets on networks Sure does not include. Any EVM network with a Blockscout explorer, or any Cosmos SDK chain with a public REST node, works without code changes. The endpoint is tested before the network is saved.
+        families:
+          evm: EVM (Blockscout)
+          cosmos: Cosmos SDK (REST)
+        family_label: Type
+        key_label: Key
+        symbol_label: Coin symbol
+        name_label: Coin name
+        explorer_url_label: Blockscout URL
+        explorer_url_help: EVM only. The explorer's base URL, without /api. Many networks have one at <network>.blockscout.com.
+        rest_url_label: REST node URL
+        prefix_label: Address prefix
+        denom_label: Base denom
+        decimals_label: Decimals
+        cosmos_help: Cosmos only. Decimals is the exponent of the base denom, 6 for most chains.
+        add: Add network
+        remove: Remove network
+    onchain_chains:
+      create:
+        success: Network %{key} added. You can now link wallets on it.
+      destroy:
+        success: Network %{key} removed.
+        in_use: Network %{key} is still used by a tracked wallet. Disconnect those wallets first.

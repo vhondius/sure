@@ -121,6 +121,33 @@ module Onchain
 
     XRP = "xrp"
 
+    # Built-in networks and the ones an operator adds (Onchain::CustomChains)
+    # go through the same two builders, so a custom chain is never a second-class one.
+    def self.evm_definition(evm)
+      Definition.new(
+        key: evm[:key],
+        native: NativeAsset.new(symbol: evm[:symbol], name: evm[:name], decimals: 18),
+        token_kind: "erc20",
+        adapter_class_name: "Onchain::EvmAdapter",
+        adapter_options: {
+          chain: evm[:key],
+          explorer_url: evm[:explorer_url],
+          etherscan_chain_id: evm[:etherscan_chain_id],
+          explorer_backend: evm[:explorer_backend]
+        }.compact
+      )
+    end
+
+    def self.cosmos_definition(cosmos)
+      Definition.new(
+        key: cosmos[:key],
+        native: NativeAsset.new(symbol: cosmos[:symbol], name: cosmos[:name], decimals: cosmos[:decimals]),
+        token_kind: nil,
+        adapter_class_name: "Onchain::CosmosAdapter",
+        adapter_options: cosmos.slice(:key, :prefix, :denom, :decimals, :rest_url, :rest_url_env).transform_keys(key: :chain)
+      )
+    end
+
     BUILTIN = [
       Definition.new(
         key: BITCOIN,
@@ -129,20 +156,7 @@ module Onchain
         adapter_class_name: "Onchain::BitcoinAdapter",
         adapter_options: {}
       ),
-      *EVM.map do |evm|
-        Definition.new(
-          key: evm[:key],
-          native: NativeAsset.new(symbol: evm[:symbol], name: evm[:name], decimals: 18),
-          token_kind: "erc20",
-          adapter_class_name: "Onchain::EvmAdapter",
-          adapter_options: {
-            chain: evm[:key],
-            explorer_url: evm[:explorer_url],
-            etherscan_chain_id: evm[:etherscan_chain_id],
-            explorer_backend: evm[:explorer_backend]
-          }.compact
-        )
-      end,
+      *EVM.map { |evm| evm_definition(evm) },
       Definition.new(
         key: SOLANA,
         native: NativeAsset.new(symbol: "SOL", name: "Solana", decimals: 9),
@@ -150,15 +164,7 @@ module Onchain
         adapter_class_name: "Onchain::SolanaAdapter",
         adapter_options: {}
       ),
-      *COSMOS_SDK.map do |cosmos|
-        Definition.new(
-          key: cosmos[:key],
-          native: NativeAsset.new(symbol: cosmos[:symbol], name: cosmos[:name], decimals: cosmos[:decimals]),
-          token_kind: nil,
-          adapter_class_name: "Onchain::CosmosAdapter",
-          adapter_options: cosmos.slice(:key, :prefix, :denom, :decimals, :rest_url, :rest_url_env).transform_keys(key: :chain)
-        )
-      end,
+      *COSMOS_SDK.map { |cosmos| cosmos_definition(cosmos) },
       Definition.new(
         key: POLKADOT,
         native: NativeAsset.new(symbol: "DOT", name: "Polkadot", decimals: 10),
@@ -226,22 +232,39 @@ module Onchain
         all.select { |definition| definition.adapter.valid_address?(address) }
       end
 
+      def builtin?(key)
+        BUILTIN.any? { |definition| definition.key.to_s == key.to_s }
+      end
+
       # Test seam for the fake chain, and the hook a future plugin would use.
       def register(definition)
         unless definition.token_kind.nil? || INDEXED_TOKEN_KINDS.include?(definition.token_kind)
           raise Error, "token_kind #{definition.token_kind.inspect} has no unique index"
         end
 
-        registry[definition.key.to_s] = definition
+        registered[definition.key.to_s] = definition
       end
 
       def unregister(key)
-        registry.delete(key.to_s)
+        registered.delete(key.to_s)
       end
 
       private
+        # Not memoised as a whole: operator-added chains live in a Setting and
+        # can change while the process runs. Built-ins win over a custom chain
+        # with the same key.
         def registry
-          @registry ||= BUILTIN.index_by { |definition| definition.key.to_s }
+          Onchain::CustomChains.definitions.index_by { |definition| definition.key.to_s }
+            .merge(builtin_registry)
+            .merge(registered)
+        end
+
+        def builtin_registry
+          @builtin_registry ||= BUILTIN.index_by { |definition| definition.key.to_s }.freeze
+        end
+
+        def registered
+          @registered ||= {}
         end
     end
   end
